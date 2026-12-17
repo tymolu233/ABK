@@ -19,7 +19,7 @@ on:
           - android15
           - android16
           - android17
-        default: android12
+        default: android13
       kernel_version:
         description: "内核版本"
         required: true
@@ -31,26 +31,26 @@ on:
           - "6.6"
           - "6.12"
           - "6.18"
-        default: "5.10"
+        default: "5.15"
       sub_level:
         description: "子版本号 (如 66, 198, X)"
         required: true
         type: string
-        default: "66"
+        default: "178"
       os_patch_level:
         description: "安全补丁级别 (如 2022-01, lts)"
         required: true
         type: string
-        default: "2022-01"
+        default: "2025-03"
       revision:
         description: "修订版本 (如 r11, 仅 5.10 需要)"
         required: false
         type: string
-        default: "r11"
+        default: ""
 
       # ==================== KernelSU 配置 ====================
       kernelsu_variant:
-        description: "KernelSU 变体"
+        description: "KernelSU 变体 (注: Official 不支持 KPM; 需 KPM 请选 BakaSU/SukiSU)"
         required: true
         type: choice
         options:
@@ -59,7 +59,7 @@ on:
           - Official
           - BakaSU
           - SukiSU
-        default: None
+        default: Official
       kernelsu_branch:
         description: "兼容字段，Root 实现使用仓库内指定版本"
         required: true
@@ -94,19 +94,19 @@ on:
           - "678"
           - "123"
           - "345"
-        default: "off"
+        default: "678"
 
       # ==================== 功能开关 ====================
       use_zram:
         description: "启用 ZRAM 增强算法"
         required: true
         type: boolean
-        default: false
+        default: true
       use_bbg:
         description: "启用 BBG 防格机"
         required: true
         type: boolean
-        default: false
+        default: true
       use_ddk:
         description: "启用 DDK 防格机 LSM"
         required: true
@@ -116,14 +116,14 @@ on:
         description: "启用 NTsync"
         required: false
         type: boolean
-        default: false
+        default: true
       use_networking:
         description: "启用网络增强（IPSet + BBR）"
         required: false
         type: boolean
         default: false
       use_kpm:
-        description: "启用 KPM 功能"
+        description: "启用 KPM 功能 (仅 BakaSU / SukiSU; Official 会自动禁用)"
         required: true
         type: boolean
         default: false
@@ -148,7 +148,7 @@ on:
         description: "启用 ZRAM 完整算法支持（6.12/6.18 自动跳过 legacy LZ4K/LZ4KD/LZ4K_OPLUS）"
         required: false
         type: boolean
-        default: false
+        default: true
       zram_extra_algos:
         description: "自定义 ZRAM 算法（逗号分隔，如 lzo,lz4,deflate,zstd；6.12/6.18 会忽略 lz4k/lz4kd/lz4k_oplus）"
         required: false
@@ -167,7 +167,7 @@ on:
         description: "构建模块仓库（每行一个仓库 URL，None 只应用匹配的 Linux 补丁）"
         required: false
         type: string
-        default: ""
+        default: "https://github.com/tymolu233/abk-sheng-optimizations"
       custom_kernel_options:
         description: "自定义内核选项（每行一条 Kconfig/defconfig 片段）"
         required: false
@@ -195,13 +195,13 @@ jobs:
       use_ddk: ${{ inputs.use_ddk }}
       use_ntsync: ${{ inputs.use_ntsync || false }}
       use_networking: ${{ inputs.use_networking || false }}
-      use_kpm: false
+      use_kpm: ${{ inputs.use_kpm && (inputs.kernelsu_variant == 'BakaSU' || inputs.kernelsu_variant == 'SukiSU') }}
       use_rekernel: ${{ inputs.use_rekernel || false }}
       supp_op: ${{ inputs.supp_op && !(inputs.android_version == 'android17' && inputs.kernel_version == '6.18') }}
-      enable_susfs: false
+      enable_susfs: ${{ !inputs.cancel_susfs && inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' }}
       virtualization_support: ${{ inputs.virtualization_support || 'off' }}
       zram_full_algo: ${{ inputs.zram_full_algo || false }}
       zram_extra_algos: ${{ inputs.zram_extra_algos || '' }}
-      kpm_password: ""
+      kpm_password: ${{ inputs.kpm_password || '' }}
       nyasu_modules: ${{ inputs.nyasu_modules || '' }}
       custom_kernel_options: ${{ inputs.custom_kernel_options || '' }}

@@ -34,6 +34,7 @@ module_index:
   - {"id": "abk_root_nyasu", "name": "@root.nyasu", "kind": "root", "version": "1.0", "input": "root.variant", "values": ["NyaSU"], "targets": ["gki", "custom_source", "oneplus"]}
   - {"id": "abk_kernel_oneplus", "name": "@kernel.oneplus", "kind": "kernel", "version": "1.0", "input": "build.target", "values": ["oneplus"], "targets": ["oneplus"]}
 # END module index
+  - {"id": "sheng_optimizations", "name": "Pad 6S Pro (sheng) 5.15 优化", "kind": "feature", "version": "1.0.0", "kernels": ["5.15"], "targets": ["gki", "custom_source"], "repository": "https://github.com/tymolu233/abk-sheng-optimizations"}
 
 templates:
   extensions:
@@ -101,15 +102,27 @@ steps:
     icon: tune
     components:
       - type: card
+        title: "@ui.sheng_preset_title"
+        visible_if: "build.target == gki"
+        children:
+          - type: button
+            title: "@ui.sheng_preset_btn"
+            on_click:
+              - set: {use_zram: true, use_bbg: true, use_ntsync: true, disable_susfs: false}
+              - set: {zram_full_algo: true}
+      - type: card
         title: ""
         children:
           - {type: switch, id: use_zram, title: "@input.use_zram", bind: use_zram, visible_if: "build.target != oneplus"}
           - {type: switch, id: zram_full_algo, title: "@ui.build_zram_full_algo", bind: zram_full_algo, visible_if: "use_zram == true"}
           - {type: multi_select, style: chips, id: zram_extra_algos, title: "@ui.build_zram_custom_algo", bind: zram_extra_algos, visible_if: "zram_full_algo == false"}
           - {type: switch, id: use_bbg, title: "@input.use_bbg", bind: use_bbg}
+          - {type: switch, id: use_ddk_opt, title: "@ui.sheng_use_ddk", default: false, visible_if: "build.target != oneplus"}
           - {type: switch, id: use_ntsync, title: "@input.use_ntsync", bind: use_ntsync, visible_if: "build.target != oneplus"}
           - {type: switch, id: use_networking, title: "@input.use_networking", bind: use_networking, visible_if: "build.target != oneplus"}
           - {type: switch, id: use_rekernel, title: "@input.use_rekernel", bind: use_rekernel, visible_if: "build.target != oneplus"}
+          - {type: switch, id: disable_susfs, title: "@ui.sheng_disable_susfs", default: false, visible_if: "build.target != oneplus"}
+          - {type: switch, id: use_kpm_opt, title: "@ui.sheng_use_kpm", default: false, visible_if: "root.variant != Official"}
           - {type: select, id: virtualization_support, title: "@input.virtualization_support", bind: virtualization_support, visible_if: "build.target != oneplus"}
           - {type: switch, id: supp_op, title: "@input.supp_op", bind: supp_op, visible_if: "build.target == gki"}
           - {type: switch, id: use_lz4kd, title: "@input.use_lz4kd", bind: use_lz4kd, visible_if: "build.target == oneplus"}
@@ -143,6 +156,9 @@ dispatch:
   inherit: true
   inputs:
     nyasu_modules: $inputs.nyasu_modules
+    cancel_susfs: $features.disable_susfs
+    use_kpm: $features.use_kpm_opt
+    use_ddk: $features.use_ddk_opt
 
 i18n:
   kernel.gki: {zh: GKI, en: GKI, ru: GKI}
@@ -231,3 +247,8 @@ i18n:
   ui.wizard_defaults: {"zh": "跟随默认设置", "en": "Use defaults", "ru": "По умолчанию"}
   ui.build_custom_version_optional: {"zh": "自定义版本名 (可选)", "en": "Custom version name (optional)", "ru": "Своё название версии (необязательно)"}
   ui.build_custom_time_optional: {"zh": "自定义构建时间 (可选)", "en": "Custom build time (optional)", "ru": "Своё время сборки (необязательно)"}
+  ui.sheng_preset_title: {"zh": "Xiaomi Pad 6S Pro (sheng · 5.15.178)", "en": "Xiaomi Pad 6S Pro (sheng · 5.15.178)", "ru": "Xiaomi Pad 6S Pro (sheng · 5.15.178)"}
+  ui.sheng_preset_btn: {"zh": "一键填充 sheng 推荐开关 (ZRAM+BBG+NTsync+SUSFS)", "en": "Apply sheng preset (ZRAM+BBG+NTsync+SUSFS)", "ru": "Пресет sheng (ZRAM+BBG+NTsync+SUSFS)"}
+  ui.sheng_use_ddk: {"zh": "DDK 防格机 LSM（已有 BBG 通常无需再开）", "en": "DDK guard LSM (optional with BBG)", "ru": "DDK LSM (опционально с BBG)"}
+  ui.sheng_disable_susfs: {"zh": "禁用 SUSFS（保持关闭=启用 SUSFS）", "en": "Disable SUSFS (OFF = enabled)", "ru": "Отключить SUSFS (ВЫКЛ = включено)"}
+  ui.sheng_use_kpm: {"zh": "启用 KPM（仅 BakaSU / SukiSU，Official 不可用）", "en": "Enable KPM (BakaSU / SukiSU only)", "ru": "Включить KPM (только BakaSU / SukiSU)"}
