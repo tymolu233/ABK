@@ -3657,6 +3657,26 @@ jobs:
               changed = False
 
               header = ksu_dir / "feature/sucompat.h"
+              path = ksu_dir / "feature/sucompat.c"
+              if header.exists() and path.exists():
+                  h_text = header.read_text()
+                  c_text = path.read_text()
+                  if (
+                      "DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);" in c_text
+                      and "ksu_syscall_table[" not in c_text
+                      and "int ksu_handle_execveat_init(" in c_text
+                      and "int ksu_handle_execveat_sucompat(" in c_text
+                      and "int ksu_handle_post_execveat_sucompat(" in c_text
+                      and "(void)ksu_install_su_fd();" in c_text
+                      and "int ksu_handle_execveat(" in c_text
+                      and "int ksu_handle_faccessat(int *dfd, struct filename **filename," in c_text
+                      and "int ksu_handle_stat(int *dfd, struct filename **filename," in c_text
+                      and "extern struct static_key_true ksu_su_compat_enabled;" in h_text
+                      and "int ksu_handle_faccessat(int *dfd, struct filename **filename," in h_text
+                      and "int ksu_handle_stat(int *dfd, struct filename **filename," in h_text
+                  ):
+                      return False
+
               desired_header = dedent("""\
               #ifndef __KSU_H_SUCOMPAT
               #define __KSU_H_SUCOMPAT
@@ -4236,18 +4256,57 @@ jobs:
               print(f"已修复 {path} 的 Official selinux_hide 导出与函数指针判断")
               return True
 
+          def _active_kbuild_lines(kbuild_text):
+              return [line.split("#", 1)[0].strip() for line in kbuild_text.splitlines() if line.split("#", 1)[0].strip()]
+
+          def _ksu_active_c_sources_reference(ksu_dir, active_kbuild_lines, markers):
+              obj_names = []
+              for line in active_kbuild_lines:
+                  obj_names.extend(re.findall(r"kernelsu-objs\s*[:+]=\s*(\S+\.o)", line))
+              for obj in obj_names:
+                  rel_c = obj[:-2] + ".c"
+                  if rel_c.startswith("hook/lsm_hook.") or rel_c.startswith("hook/arm64/") or rel_c.startswith("hook/x86_64/") or rel_c.startswith("hook/riscv64/"):
+                      continue
+                  path = ksu_dir / rel_c
+                  if not path.is_file():
+                      continue
+                  text = path.read_text(errors="ignore")
+                  if any(marker in text for marker in markers):
+                      return True
+              return False
+
           def ensure_official_susfs_objects(ksu_dir):
               kbuild = ksu_dir / "Kbuild"
               if not kbuild.exists():
                   return False
 
               text = kbuild.read_text()
+              active = _active_kbuild_lines(text)
+              need_lsm_hook = _ksu_active_c_sources_reference(
+                  ksu_dir,
+                  active,
+                  (
+                      "ksu_lsm_hook(",
+                      "ksu_lsm_unhook(",
+                      "ksu_register_lsm_hook(",
+                      "ksu_unregister_lsm_hook(",
+                      "ksu_lsm_hook_init(",
+                      "ksu_lsm_hook_exit(",
+                      '#include "hook/lsm_hook.h"',
+                  ),
+              )
+              need_patch_memory = need_lsm_hook or _ksu_active_c_sources_reference(
+                  ksu_dir,
+                  active,
+                  ("ksu_patch_text(", '#include "hook/patch_memory.h"'),
+              )
+
               missing = []
               if "feature/selinux_hide.o" not in text:
                   missing.append("kernelsu-objs += feature/selinux_hide.o")
-              if "hook/lsm_hook.o" not in text:
+              if need_lsm_hook and not any("hook/lsm_hook.o" in line for line in active):
                   missing.append("kernelsu-objs += hook/lsm_hook.o")
-              if "hook/arm64/patch_memory.o" not in text:
+              if need_patch_memory and not any("hook/arm64/patch_memory.o" in line for line in active):
                   missing.extend([
                       "ifeq ($(CONFIG_ARM64),y)",
                       "kernelsu-objs += hook/arm64/patch_memory.o",
@@ -4262,6 +4321,26 @@ jobs:
               return True
 
           def ensure_official_symbol_resolver_exports(ksu_dir):
+              kbuild = ksu_dir / "Kbuild"
+              if kbuild.exists():
+                  active = _active_kbuild_lines(kbuild.read_text())
+                  has_lsm_hook_obj = any("hook/lsm_hook.o" in line for line in active)
+                  has_symbol_resolver_obj = any("infra/symbol_resolver.o" in line for line in active)
+                  resolver_c = ksu_dir / "infra/symbol_resolver.c"
+                  if not has_lsm_hook_obj:
+                      return False
+                  if has_symbol_resolver_obj and resolver_c.exists():
+                      resolver_text = resolver_c.read_text()
+                      if all(
+                          sym in resolver_text
+                          for sym in (
+                              "ksu_resolve_symbol_for_functable_hook",
+                              "find_kernel_symbol_exact",
+                              "ksu_init_symbol_resolver",
+                          )
+                      ):
+                          return False
+
               path = ksu_dir / "hook/lsm_hook.c"
               if not path.exists():
                   raise SystemExit(f"未找到 {path}，无法补齐 Official SUSFS hook 符号")
@@ -4366,8 +4445,14 @@ jobs:
               count=1,
           )
 
-          text = replace_function(text, "int __init kernelsu_init(void)", INIT_BODY)
-          text = replace_function(text, "void __exit kernelsu_exit(void)", EXIT_BODY)
+          if (
+              "ksu_late_loaded" in text
+              or "ksu_syscall_hook_manager_" in text
+              or "ksu_lsm_hook_" in text
+              or any(required not in text for required in ("susfs_init();", "ksu_sucompat_init();", "ksu_setuid_hook_init();"))
+          ):
+              text = replace_function(text, "int __init kernelsu_init(void)", INIT_BODY)
+              text = replace_function(text, "void __exit kernelsu_exit(void)", EXIT_BODY)
 
           if "ksu_late_loaded" in text or "ksu_syscall_hook_manager_" in text:
               raise SystemExit(f"{init_c} 仍残留 Official SUSFS 不兼容符号")
@@ -4476,14 +4561,21 @@ jobs:
               sucompat_header = sucompat_h.read_text()
               if re.search(r"(?m)^extern\s+bool\s+ksu_su_compat_enabled\s*;", sucompat_header):
                   raise SystemExit(f"{sucompat_h} 仍保留旧版 bool ksu_su_compat_enabled 声明")
-              for marker in (
-                  "extern struct static_key_true ksu_su_compat_enabled;",
-                  "int ksu_handle_execveat_init(struct filename *filename, struct user_arg_ptr *argv_user, struct user_arg_ptr *envp_user);",
-                  "int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv_user,",
-                  "int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,",
-              ):
-                  if marker not in sucompat_header:
-                      raise SystemExit(f"{sucompat_h} 缺少 Official sucompat execveat 声明: {marker}")
+              has_susfs_header = (
+                  "extern struct static_key_true ksu_su_compat_enabled;" in sucompat_header
+                  and "int ksu_handle_faccessat(int *dfd, struct filename **filename," in sucompat_header
+                  and "int ksu_handle_stat(int *dfd, struct filename **filename," in sucompat_header
+                  and "int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr," in sucompat_header
+              )
+              if not has_susfs_header:
+                  for marker in (
+                      "extern struct static_key_true ksu_su_compat_enabled;",
+                      "int ksu_handle_execveat_init(struct filename *filename, struct user_arg_ptr *argv_user, struct user_arg_ptr *envp_user);",
+                      "int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv_user,",
+                      "int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,",
+                  ):
+                      if marker not in sucompat_header:
+                          raise SystemExit(f"{sucompat_h} 缺少 Official sucompat execveat 声明: {marker}")
 
           sucompat_c = ksu_dir / "feature/sucompat.c"
           if sucompat_c.exists():
